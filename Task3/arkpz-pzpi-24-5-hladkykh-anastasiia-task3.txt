@@ -1,0 +1,240 @@
+﻿МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ 
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ  
+УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ 
+
+
+
+Кафедра "Програмна інженерія" 
+
+
+
+Звіт до лабораторної роботи №3
+з дисципліни «Аналіз та рефакторинг коду»
+на тему «Розробка бізнес-логіки та функцій адміністрування серверної частини програмної системи» 
+
+
+
+
+
+
+
+Виконала                                                                                        Перевірив 
+Здобувач освіти першого 	                                                            асист. каф. ПІ 
+(бакалаврського) рівня вищої освіти 	                                         Дашенков Д.С.
+гр. ПЗПІ 24-5  
+Гладких Анастасія Русланівна
+
+
+
+
+Харків 2026
+  Посилання на відеозапис демонстрації на YouTube: https://youtu.be/CuYKzttCA2I
+  Репозиторій (гілка main): https://github.com/NureHladkykhAnastasiia/arkpz-pzpi-24-5-hladkykh-anastasiia-labs
+  
+  Мета роботи
+  Набуття практичних навичок проєктування, програмної реалізації та тестування бізнес-логіки (математичних методів обробки користувацьких і телеметричних даних), засобів інтернаціоналізації, захисту даних і функцій адміністрування серверної частини програмної системи.
+  
+  1. Текстовий опис інженерних рішень
+  Серверну частину програмної системи «AquaSense Node» реалізовано на платформі Node.js з використанням типізованої мови TypeScript та фреймворку Express. Для збереження та обробки даних застосовано реляційну СКБД Microsoft SQL Server (база даних AquaSenseDb) із підключенням через драйвер mssql, пулом з’єднань та транзакційним виконанням критичних операцій.
+  Архітектура коду побудована за принципом чіткого розділення відповідальності (шарувата структура класів та функціональних модулів): маршрути HTTP API відокремлені від сервісів бізнес-логіки та репозиторіїв доступу до БД. Усі обробники запитів захищені блоками try-catch із поверненням стандартизованих HTTP-кодів стану (200, 201, 400, 404, 500) та повідомлень про помилки без розкриття внутрішніх облікових даних.
+  
+  1.1. Бізнес-логіка та математичні методи обробки даних
+  Математичну обробку телеметрії реалізовано у модулі src/services/analyticsService.ts та репозиторії src/repositories/measurementRepository.ts. Основні алгоритми охоплюють:
+• Калібровочну корекцію вимірювань: до первинних показників датчиків застосовуються коефіцієнти активної сесії калібрування. Скоригована температура обчислюється як Tcal = Traw + ΔT, а каламутність – за лінійною моделлю NTUcal = max(0, k · NTUraw + b), що усуває від’ємні артефакти шуму на низьких значеннях.
+• Статистичний аналіз часового ряду та лінійний тренд: для впорядкованої вибірки значень x0, x1, …, xn−1 обчислюються середнє арифметичне x̄ = (1/n) ∑ xi, мінімум, максимум, розмах R = xmax − xmin та коефіцієнт нахилу лінійного тренду методом найменших квадратів β1 = ∑(i − ī)(xi − x̄) / ∑(i − ī)2, який показує швидкість зміни показника за крок вимірювання.
+• Згладжування ковзним середнім (SMA): для пригнічення випадкових викидів формується ряд простого ковзного середнього із заданим розміром вікна w (за замовчуванням w = 3), доступний клієнтам через ендпоінт GET /api/samples/:id/analytics.
+• Транзакційна агрегація та пороговий контроль: метод ingestBatchTransactional у межах єдиної SQL-транзакції зберігає пакет вимірювань у таблицю dbo.Measurements, оновлює зведені показники в dbo.SampleAggregates оператором MERGE та перевіряє активні правила dbo.ThresholdRules, автоматично створюючи записи про порушення в dbo.ThresholdEvents.
+• Аналітична інтерпретація результатів: сервіс src/services/llmService.ts формує пояснення стану проби та визначає необхідність повторного калібрування сенсорів (при перевищенні 40 NTU, повторних спрацюваннях порогів або відсутності актуального калібрування) зі збереженням результату в dbo.LlmAnalyses.
+  
+  1.2. Управління бізнес-логікою та функції адміністрування
+  Функціональність адміністрування реалізовано у класі AdminRepository (src/repositories/adminRepository.ts) та захищених маршрутах групи /api/admin/*:
+• Керування користувачами та ролями: перегляд облікових записів (GET /api/admin/users) і зміна ролі чи статусу активності користувача (PATCH /api/admin/users/:id).
+• Управління правилами бізнес-логіки: перегляд та створення порогових обмежень температури й каламутності для точок моніторингу (GET/POST /api/admin/thresholds) і моніторинг журналу зафіксованих порушень (GET /api/admin/threshold-events).
+• Журнал аудиту та резервний експорт даних: кожна критична операція фіксується в таблиці dbo.AuditLogs (GET /api/admin/audit-logs), а повний знімок стану ключових таблиць системи експортується у структурованому форматі JSON через GET /api/admin/export.
+  
+  1.3. Локалізація, інтернаціоналізація та захист даних
+  Згідно з вимогами інтернаціоналізації та локалізації (src/services/localizationService.ts), серверна частина забезпечує підтримку кодування UTF-8, української (uk) та англійської (en) локалізацій повідомлень, локально-залежне лексикографічне сортування через Intl.Collator, зберігання часових міток у стандарті UTC із перетворенням у локальний час користувача через Intl.DateTimeFormat (за замовчуванням Europe/Kyiv), а також конвертацію між метричною (°C, м) та імперською (°F, фт) системами мір.
+  У частині захисту даних та відповідності принципам GDPR забезпечено мінімізацію персональних відомостей у телеметрії, аудит змін облікових записів, контроль активності користувачів (можливість деактивації без втрати цілісності історичних вимірювань) та облік сертифікатів станцій моніторингу (поле CertificateThumbprint у таблиці dbo.Stations і перевірка паспорта станції через GET /api/stations/:id/passport).
+  
+  
+  
+  2. Відповідність реалізованих модулів критеріям системи
+Напрям реалізаціїМодулі та ендпоінти APIКлючові інженерні механізмиБізнес-логіка та математикаanalyticsService.ts, measurementRepository.ts, llmService.ts; GET /api/samples/:id/analytics, POST /api/samples/:id/measurementsКалібровочна корекція, середнє, розмах, лінійний тренд (МНК), ковзне середнє (SMA), SQL-транзакції з MERGE та пороговий контрольАдміністрування та резервуванняadminRepository.ts; GET/POST /api/admin/thresholds, GET /api/admin/threshold-events, PATCH /api/admin/users/:id, GET /api/admin/audit-logs, GET /api/admin/exportКерування пороговими правилами, ролями й активністю користувачів, протоколювання дій в AuditLogs, експорт знімка БД у JSONЛокалізація та інтернаціоналізаціяlocalizationService.ts; параметри запитів lang, units, tzUTF-8, мови uk/en, сортування Intl.Collator, UTC та локальний час (Europe/Kyiv), системи одиниць metric (°C, м) та imperial (°F, фт)Захист даних та сертифікатиcalibrationRepository.ts, pool.ts; GET /api/stations/:id/passportОблік відбитків сертифікатів станцій (CertificateThumbprint), TLS-параметри підключення до БД, аудит та контроль доступу користувачів  
+  3. Графічні ілюстрації (UML-діаграми серверної частини)
+  
+  Рисунок 1 – UML-діаграма діяльності для серверної частини
+  
+  Рисунок 2 – UML-діаграма взаємодії для серверної частини
+  
+  4. Фрагменти програмного коду
+  4.1. Бізнес-логіка (математичні методи обробки даних) – src/services/analyticsService.ts
+   export interface RawPoint {
+     temperatureC: number;
+     turbidityNtu: number;
+     measuredAtUtc?: string | Date;
+   }
+   
+   export interface CalibrationCoefficients {
+     tempOffsetC: number;
+     turbiditySlope: number;
+     turbidityIntercept: number;
+   }
+   
+   // Застосування калібровочних коефіцієнтів до сирих показників датчиків
+   export function applyCalibrationToReading(
+     point: RawPoint,
+     cal?: CalibrationCoefficients | null
+   ): { calibratedTempC: number; calibratedTurbidityNtu: number } {
+     const offset = cal ? Number(cal.tempOffsetC) : 0;
+     const slope = cal ? Number(cal.turbiditySlope) : 1;
+     const intercept = cal ? Number(cal.turbidityIntercept) : 0;
+   
+     const calibratedTempC = Number((Number(point.temperatureC) + offset).toFixed(2));
+     const rawCalibratedTurb = Number(point.turbidityNtu) * slope + intercept;
+     const calibratedTurbidityNtu = Number(Math.max(0, rawCalibratedTurb).toFixed(2));
+   
+     return { calibratedTempC, calibratedTurbidityNtu };
+   }
+   
+   // Розрахунок статистичних показників ряду та коефіцієнта лінійного тренду (МНК)
+   export function computeSeriesStats(values: number[]): {
+     count: number;
+     mean: number | null;
+     min: number | null;
+     max: number | null;
+     range: number | null;
+     linearSlopePerStep: number | null;
+   } {
+     const n = values.length;
+     if (n === 0) {
+       return { count: 0, mean: null, min: null, max: null, range: null, linearSlopePerStep: null };
+     }
+   
+     let sum = 0;
+     let minVal = values[0];
+     let maxVal = values[0];
+   
+     for (let i = 0; i < n; i++) {
+       const v = values[i];
+       sum += v;
+       if (v < minVal) minVal = v;
+       if (v > maxVal) maxVal = v;
+     }
+   
+     const mean = Number((sum / n).toFixed(2));
+     const range = Number((maxVal - minVal).toFixed(2));
+   
+     let linearSlopePerStep: number | null = null;
+     if (n >= 2) {
+       const meanIndex = (n - 1) / 2;
+       let numerator = 0;
+       let denominator = 0;
+       for (let i = 0; i < n; i++) {
+         const dx = i - meanIndex;
+         numerator += dx * (values[i] - mean);
+         denominator += dx * dx;
+       }
+       linearSlopePerStep = denominator === 0 ? 0 : Number((numerator / denominator).toFixed(4));
+     }
+   
+     return {
+       count: n,
+       mean,
+       min: Number(minVal.toFixed(2)),
+       max: Number(maxVal.toFixed(2)),
+       range,
+       linearSlopePerStep
+     };
+   }
+   
+   // Згладжування часового ряду методом простого ковзного середнього (SMA)
+   export function computeSimpleMovingAverage(values: number[], windowSize = 3): number[] {
+     const win = Math.max(1, Math.min(windowSize, values.length || 1));
+     if (values.length === 0) return [];
+   
+     const result: number[] = [];
+     for (let i = 0; i < values.length; i++) {
+       const start = Math.max(0, i - win + 1);
+       const slice = values.slice(start, i + 1);
+       const avg = slice.reduce((acc, v) => acc + v, 0) / slice.length;
+       result.push(Number(avg.toFixed(2)));
+     }
+     return result;
+   }
+   
+  
+  4.2. Адміністрування серверної частини – src/repositories/adminRepository.ts та src/routes/apiRoutes.ts
+   // Створення порогового правила бізнес-логіки у БД (AdminRepository)
+   async createThresholdRule(params: {
+     monitoringPointId: number;
+     minTempC?: number | null;
+     maxTempC?: number | null;
+     maxTurbidityNtu?: number | null;
+     isEnabled?: boolean;
+   }) {
+     const pool = await getDbPool();
+     const result = await pool
+       .request()
+       .input('MonitoringPointId', sql.Int, params.monitoringPointId)
+       .input('MinTempC', sql.Decimal(6, 2), params.minTempC ?? null)
+       .input('MaxTempC', sql.Decimal(6, 2), params.maxTempC ?? null)
+       .input('MaxTurbidityNtu', sql.Decimal(8, 2), params.maxTurbidityNtu ?? null)
+       .input('IsEnabled', sql.Bit, params.isEnabled === false ? 0 : 1)
+       .query(`
+         INSERT INTO dbo.ThresholdRules (MonitoringPointId, MinTempC, MaxTempC, MaxTurbidityNtu, IsEnabled)
+         OUTPUT INSERTED.*
+         VALUES (@MonitoringPointId, @MinTempC, @MaxTempC, @MaxTurbidityNtu, @IsEnabled)
+       `);
+     return result.recordset[0];
+   }
+   
+   // Експорт резервного знімка ключових таблиць системи у JSON (AdminRepository)
+   async exportSnapshot() {
+     const pool = await getDbPool();
+     const [samples, aggregates, calibrations, events] = await Promise.all([
+       pool.request().query('SELECT * FROM dbo.Samples'),
+       pool.request().query('SELECT * FROM dbo.SampleAggregates'),
+       pool.request().query('SELECT * FROM dbo.CalibrationSessions'),
+       pool.request().query('SELECT * FROM dbo.ThresholdEvents')
+     ]);
+   
+     return {
+       exportedAtUtc: new Date().toISOString(),
+       database: 'AquaSenseDb',
+       samples: samples.recordset,
+       sampleAggregates: aggregates.recordset,
+       calibrationSessions: calibrations.recordset,
+       thresholdEvents: events.recordset
+     };
+   }
+   
+   // Оновлення ролі та стану користувача з фіксацією у журналі аудиту (apiRoutes.ts)
+   router.patch('/admin/users/:id', async (req: Request, res: Response) => {
+     try {
+       const userId = Number(req.params.id);
+       const updated = await adminRepo.updateUser(userId, {
+         role: req.body.role ? String(req.body.role) : undefined,
+         isActive: typeof req.body.isActive === 'boolean' ? req.body.isActive : undefined
+       });
+   
+       if (!updated) {
+         res.status(404).json({ error: 'User not found' });
+         return;
+       }
+   
+       await adminRepo.writeAuditLog({
+         userId: 1,
+         actionName: 'UPDATE_USER',
+         entityName: 'Users',
+         details: `Updated user #${userId}: role=${updated.Role}, isActive=${updated.IsActive}`
+       });
+   
+       res.json({ user: updated });
+     } catch (err) {
+       res.status(500).json({ error: (err as Error).message });
+     }
+   });
+  
+  Висновки
+  У ході виконання лабораторної роботи №3 розроблено та програмно реалізовано бізнес-логіку й функції адміністрування серверної частини системи моніторингу «AquaSense Node». Впроваджено математичні методи обробки телеметричних рядів (калібровочна корекція, статистичні показники, лінійний тренд методом найменших квадратів і згладжування ковзним середнім), транзакційну агрегацію даних, пороговий контроль подій, засоби локалізації та інтернаціоналізації (uk/en, UTC/Europe/Kyiv, metric/imperial), а також адміністративні функції керування користувачами, правилами, аудитом і експортом знімків бази даних.
+  

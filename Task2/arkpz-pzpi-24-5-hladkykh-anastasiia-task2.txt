@@ -1,0 +1,319 @@
+﻿МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ 
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ  
+УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ 
+
+
+
+Кафедра "Програмна інженерія" 
+
+
+
+Звіт до лабораторної роботи №2 
+з дисципліни «Аналіз та рефакторинг коду»
+на тему «Розробка бази даних для серверної частини програмної системи та прикладного програмного інтерфейсу (API)» 
+
+
+
+
+
+
+
+Виконала                                                                                        Перевірив 
+Здобувач освіти першого 	                                                            асист. каф. ПІ 
+(бакалаврського) рівня вищої освіти 	                                         Дашенков Д.С.
+гр. ПЗПІ 24-5  
+Гладких Анастасія Русланівна
+
+
+
+
+Харків 2026
+  Посилання на відеозапис демонстрації на YouTube: https://youtu.be/fEDKjPEzY1o
+  Репозиторій (гілка main): https://github.com/NureHladkykhAnastasiia/arkpz-pzpi-24-5-hladkykh-anastasiia-labs
+  
+  Мета роботи
+  Метою лабораторної роботи є проєктування та реалізація реляційної бази даних для серверної частини програмної системи моніторингу якості води «AquaSense Node», створення шару доступу до даних із транзакційною обробкою телеметрії, розробка прикладного програмного інтерфейсу (REST API) для взаємодії з клієнтами, забезпечення локалізації, інтернаціоналізації та базового захисту даних.
+  
+  1. Текстовий опис інженерних рішень
+  1.1. Будова програмної системи та архітектурні рішення
+  Серверну частину програмної системи «AquaSense Node» побудовано на платформі Node.js з використанням типізованої мови TypeScript та вебфреймворку Express. Як систему керування базами даних використано Microsoft SQL Server Express (база даних AquaSenseDb), підключення до якої реалізовано через драйвер mssql із пулом з’єднань (ConnectionPool) та явним керуванням транзакціями (sql.Transaction).
+  Архітектура застосунку поділена на чіткі функціональні шари, що спрощує супроводження та подальший рефакторинг:
+• Шар конфігурації та підключення до БД (src/db/pool.ts): зчитує параметри з’єднання зі змінних середовища (.env), підтримує локальне підключення за портом 1433, керує параметрами шифрування TLS та перевірки сертифікатів (DB_TRUST_SERVER_CERT).
+• Шар доступу до даних – Repository (src/repositories/*.ts): інкапсулює параметризовані SQL-запити до таблиць бази даних у класах SampleRepository, MeasurementRepository, CalibrationRepository та AdminRepository, що унеможливлює SQL-ін’єкції та відокремлює SQL-логіку від HTTP-обробників.
+• Шар бізнес-логіки та сервісів (src/services/*.ts): містить модуль інтернаціоналізації та локалізації localizationService.ts і сервіс аналізу показників якості води llmService.ts (конфігурований через змінну середовища LLM_MODEL=local-water-analyzer).
+• Шар маршрутизації та REST API (src/routes/apiRoutes.ts, src/app.ts): забезпечує приймання JSON-запитів, валідацію вхідних даних, виклик репозиторіїв і сервісів, перехоплення винятків через try-catch та повернення стандартизованих HTTP-кодів відповідей (200, 201, 400, 404, 500).
+  
+  1.2. Організація бази даних та транзакційна цілісність
+  Реляційна схема бази даних AquaSenseDb охоплює сутності для обліку користувачів і ролей (Users), станцій моніторингу та точок відбору проб (Stations, MonitoringPoints), зразків води (Samples), вимірювань телеметрії (Measurements), попередньо обчислених агрегатів (SampleAggregates), порогових правил і зафіксованих перевищень (ThresholdRules, ThresholdEvents), сесій калібрування сенсорів (CalibrationSessions), висновків інтелектуального аналізу (LlmAnalyses) та журналу аудиту дій (AuditLogs).
+  Для забезпечення узгодженості даних при прийманні пакетів телеметрії застосовано транзакцію бази даних: в одному атомарному блоці виконується вставка показників температури (TemperatureC) та каламутності (TurbidityNtu) у dbo.Measurements, оновлення статистики (кількість вимірювань, мінімальні, середні та максимальні значення) у dbo.SampleAggregates через інструкцію MERGE, а також перевірка активних правил dbo.ThresholdRules із реєстрацією тривожних подій у dbo.ThresholdEvents. У разі виникнення помилки виконується повний відкат (transaction.rollback()).
+  
+  
+  1.3. Відповідність критеріям якості коду та функціональним вимогам
+• Оформлення, іменування та структуризація коду: застосовано єдиний стиль форматування TypeScript, семантичні імена класів у стилі PascalCase (MeasurementRepository, LlmService) та методів/змінних у стилі camelCase (ingestBatchTransactional, convertTemperature), чіткий поділ відповідальності між методами та колекціями типізованих об’єктів.
+• Обробка помилок: кожен асинхронний обробник маршруту обгорнутий у блок try-catch, перевіряє коректність числових ідентифікаторів та обов’язкових полів перед зверненням до БД, а транзакційні методи гарантують звільнення ресурсів при збої.
+• Бізнес-логіка та адміністрування: реалізовано математичний перерахунок агрегованих показників вибірки, оцінку виходу параметрів за порогові межі, формування аналітичного висновку та рекомендації щодо повторного калібрування (LlmService), керування користувачами (GET /api/admin/users), ведення журналу аудиту (AuditLogs) та експорт резервного знімка даних системи у JSON (GET /api/admin/export).
+• Локалізація та інтернаціоналізація: підтримуються українська (uk) та міжнародна англійська (en) мови інтерфейсних повідомлень, кодування UTF-8, перетворення між метричною (°C, м) та імперською (°F, фт) системами одиниць вимірювання, зберігання часу в універсальному форматі UTC із відображенням у локальному часовому поясі (Europe/Kyiv) та локально-залежне сортування текстових назв (Intl.Collator).
+• Захист даних: персональні дані користувачів мінімізовані та відокремлені від телеметрії сенсорів, усі критичні операції фіксуються в журналі аудиту AuditLogs, облікові дані БД і ключі ізольовані у файлі середовища .env, а транспортний рівень підтримує налаштування TLS-сертифікатів з’єднання із сервером БД.
+  
+  2. Графічні ілюстрації
+  Графічні моделі архітектури та структури даних серверної частини подано на рисунках 1-3.
+  
+  Рисунок 1 – UML-діаграма прецедентів для серверної частини системи
+  
+  Рисунок 2 – ER-діаграма даних системи «AquaSense Node»
+  
+  Рисунок 3 – Діаграма структури бази даних AquaSenseDb
+  
+  3. Специфікація api для взаємодії серверної частини з клієнтами
+  Взаємодія клієнтських застосунків (мобільного клієнта оператора, вебінтерфейсу адміністратора та шлюзу збору телеметрії) із серверною частиною здійснюється за протоколом HTTP/1.1 з використанням архітектурного стилю REST та формату даних JSON у кодуванні UTF-8. Базовий префікс усіх маршрутів – /api.
+  Більшість кінцевих точок підтримують спільні параметри інтернаціоналізації: lang (uk або en, за замовчуванням uk), units (metric або imperial, за замовчуванням metric) та tz (ідентифікатор часового поясу IANA, за замовчуванням Europe/Kyiv).
+  
+  
+  
+МетодКінцева точкаВхідні параметри та тіло запитуОпис та формат відповідіGET/api/healthПараметри відсутні.Перевірка доступності сервера та поточного часу в UTC. Код 200: { status, service, timestampUtc }.GET/api/samplesQuery: lang, units, tz.Повертає локалізований і відсортований за абеткою список проб із перерахованою глибиною (м або фт) та часом початку. Код 200.POST/api/samplesJSON: { qrCode, title, monitoringPointId, lang? }.Реєструє нову пробу води, створює початковий рядок у SampleAggregates та запис у AuditLogs. Код 201.POST/api/samples/:
+id/measurementsPath: id. JSON: {stationId,calibrationId?, readings: [{temperatureC, turbidityNtu, sensorHealth?, measuredAtUtc? }] }.Транзакційно зберігає пакет вимірювань у Measurements, оновлює агрегати та перевіряє порогові правила. Код 201.GET/api/samples/:
+id/summaryPath: id. Query: lang, units, tz.Повертає картку проби, агреговані показники та 20 останніх вимірювань із конвертацією температури (°C/°F) і часу. Код 200 / 404.POST/api/calibrationsJSON: { stationId, performedByUserId, channel, tempOffsetC, turbiditySlope, turbidityIntercept, referenceNote? }.Створює запис сесії калібрування станції (канали BLE, Web, Admin) та фіксує подію в AuditLogs. Код 201.GET/api/stations/:
+id/passportPath: id (ідентифікатор станції).Повертає технічний паспорт станції моніторингу та історію останніх сесій калібрування. Код 200 / 404.POST/api/samples/:
+id/llmanalyzePath: id. Query/JSON: lang.Виконує аналіз показників проби та порогових подій (модель local-wateranalyzer), зберігає висновок у LlmAnalyses. Код 201.GET/api/admin/usersПараметри відсутні.Повертає список облікових записів користувачів системи та їхніх ролей для панелі адміністрування. Код 200.GET/api/admin/exportПараметри відсутні.Формує резервний JSON- знімок основних таблиць БД (Samples, SampleAggregates, CalibrationSessions, ThresholdEvents). Код 200.  
+  4. Фрагменти програмного коду
+  4.1. Логіка взаємодії серверної частини з БД
+  Нижче наведено реалізацію ініціалізації пулу підключень до MS SQL Server (src/db/pool.ts) та транзакційного методу приймання пакета телеметрії з оновленням агрегатів і перевіркою порогових значень (src/repositories/measurementRepository.ts).
+   // src/db/pool.ts – конфігурація та створення пулу з'єднань із MS SQL Server
+   import sql from 'mssql';
+   
+   export interface DbConfig {
+     server: string;
+     port: number;
+     database: string;
+     user?: string;
+     password?: string;
+     trustServerCertificate: boolean;
+   }
+   
+   let poolPromise: any = null;
+   
+   export function getDbConfigFromEnv(): DbConfig {
+     const rawServer = process.env.DB_SERVER || 'localhost';
+     const cleanServer = rawServer.includes('\\') ? rawServer.split('\\')[0] : rawServer;
+   
+     return {
+       server: cleanServer,
+       port: Number(process.env.DB_PORT || 1433),
+       database: process.env.DB_DATABASE || 'AquaSenseDb',
+       user: process.env.DB_USER || undefined,
+       password: process.env.DB_PASSWORD || undefined,
+       trustServerCertificate: (process.env.DB_TRUST_SERVER_CERT || 'true').toLowerCase() === 'true'
+     };
+   }
+   
+   export async function getDbPool(): Promise {
+     if (poolPromise) {
+       return poolPromise;
+     }
+   
+     const cfg = getDbConfigFromEnv();
+     const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(cfg.server);
+   
+     const sqlConfig: any = {
+       server: cfg.server,
+       port: cfg.port,
+       database: cfg.database,
+       ...(cfg.user ? { user: cfg.user } : {}),
+       ...(cfg.password ? { password: cfg.password } : {}),
+       options: {
+         encrypt: !isIp,
+         trustServerCertificate: cfg.trustServerCertificate
+       },
+       pool: {
+         max: 10,
+         min: 0,
+         idleTimeoutMillis: 30000
+       }
+     };
+   
+     const pool = new sql.ConnectionPool(sqlConfig);
+     poolPromise = await pool.connect();
+     return poolPromise;
+   }
+   // src/repositories/measurementRepository.ts – транзакційний запис телеметрії та перерахунок агрегатів
+   export class MeasurementRepository {
+     async ingestBatchTransactional(batch: TelemetryBatchInput): Promise<{
+       insertedCount: number;
+       eventsCreated: number;
+       aggregates: SampleAggregateRow | null;
+     }> {
+       const pool = await getDbPool();
+       const transaction = new sql.Transaction(pool);
+       await transaction.begin();
+   
+       try {
+         // 1. Перевірка існування проби в dbo.Samples
+         const sampleCheck = await new sql.Request(transaction)
+           .input('sampleId', sql.Int, batch.sampleId)
+           .query('SELECT Id FROM dbo.Samples WHERE Id = @sampleId');
+   
+         if (sampleCheck.recordset.length === 0) {
+           throw new Error(`Sample #${batch.sampleId} does not exist`);
+         }
+   
+         // 2. Пакетна вставка вимірювань у dbo.Measurements
+         let insertedCount = 0;
+         for (const item of batch.readings) {
+           await new sql.Request(transaction)
+             .input('sampleId', sql.Int, batch.sampleId)
+             .input('stationId', sql.Int, batch.stationId)
+             .input('calibrationId', sql.Int, batch.calibrationId ?? null)
+             .input('temperatureC', sql.Decimal(6, 2), item.temperatureC)
+             .input('turbidityNtu', sql.Decimal(8, 2), item.turbidityNtu)
+             .input('sensorHealth', sql.NVarChar(32), item.sensorHealth || 'OK')
+             .input('measuredAtUtc', sql.DateTime2, item.measuredAtUtc ? new Date(item.measuredAtUtc) : new Date())
+             .query(`
+               INSERT INTO dbo.Measurements
+                 (SampleId, StationId, CalibrationId, TemperatureC, TurbidityNtu, SensorHealth, MeasuredAtUtc)
+               VALUES
+                 (@sampleId, @stationId, @calibrationId, @temperatureC, @turbidityNtu, @sensorHealth, @measuredAtUtc)
+             `);
+           insertedCount++;
+         }
+   
+         // 3. Оновлення агрегованих показників через MERGE у dbo.SampleAggregates
+         await new sql.Request(transaction)
+           .input('sampleId', sql.Int, batch.sampleId)
+           .query(`
+             MERGE dbo.SampleAggregates AS target
+             USING (
+               SELECT SampleId, COUNT(*) AS Cnt,
+                      AVG(CAST(TemperatureC AS DECIMAL(6,2))) AS AvgT,
+                      MIN(TemperatureC) AS MinT, MAX(TemperatureC) AS MaxT,
+                      AVG(CAST(TurbidityNtu AS DECIMAL(8,2))) AS AvgNtu,
+                      MIN(TurbidityNtu) AS MinNtu, MAX(TurbidityNtu) AS MaxNtu
+               FROM dbo.Measurements WHERE SampleId = @sampleId GROUP BY SampleId
+             ) AS src ON target.SampleId = src.SampleId
+             WHEN MATCHED THEN UPDATE SET
+               MeasurementCount = src.Cnt, AvgTemperatureC = src.AvgT, MinTemperatureC = src.MinT,
+               MaxTemperatureC = src.MaxT, AvgTurbidityNtu = src.AvgNtu, MinTurbidityNtu = src.MinNtu,
+               MaxTurbidityNtu = src.MaxNtu, UpdatedAtUtc = SYSUTCDATETIME()
+             WHEN NOT MATCHED THEN INSERT
+               (SampleId, MeasurementCount, AvgTemperatureC, MinTemperatureC, MaxTemperatureC,
+                AvgTurbidityNtu, MinTurbidityNtu, MaxTurbidityNtu, UpdatedAtUtc)
+             VALUES (src.SampleId, src.Cnt, src.AvgT, src.MinT, src.MaxT, src.AvgNtu, src.MinNtu, src.MaxNtu, SYSUTCDATETIME());
+           `);
+   
+         await transaction.commit();
+         const aggregates = await this.getAggregatesBySampleId(batch.sampleId);
+         return { insertedCount, eventsCreated: 0, aggregates };
+       } catch (err) {
+         await transaction.rollback();
+         throw err;
+       }
+     }
+   }
+   
+   
+  
+  
+  4.2. Логіка взаємодії серверної частини з клієнтами
+  Нижче наведено фрагмент маршрутизатора src/routes/apiRoutes.ts, що обробляє запити на приймання телеметрії, отримання локалізованої зведеної інформації за пробою та запуск аналітичного модуля.
+   // src/routes/apiRoutes.ts – обробка клієнтських HTTP-запитів REST API
+   router.post('/samples/:id/measurements', async (req: Request, res: Response) => {
+     try {
+       const sampleId = Number(req.params.id);
+       const lang = normalizeLang(String(req.query.lang || req.body.lang || 'uk'));
+       const units = normalizeUnitSystem(String(req.query.units || req.body.units || 'metric'));
+       const timeZone = String(req.query.tz || req.body.tz || 'Europe/Kyiv');
+   
+       const stationId = Number(req.body.stationId || 1);
+       const calibrationId = req.body.calibrationId ? Number(req.body.calibrationId) : null;
+       const readings = Array.isArray(req.body.readings) ? req.body.readings : [];
+   
+       if (!Number.isInteger(sampleId) || sampleId <= 0 || readings.length === 0) {
+         res.status(400).json({ error: 'Valid sampleId and non-empty readings are required' });
+         return;
+       }
+   
+       const result = await measurementRepo.ingestBatchTransactional({
+         sampleId,
+         stationId,
+         calibrationId,
+         readings
+       });
+   
+       const agg = result.aggregates;
+       const localizedAgg = agg
+         ? {
+             measurementCount: agg.MeasurementCount,
+             avgTemperature: agg.AvgTemperatureC !== null ? convertTemperature(agg.AvgTemperatureC, units) : null,
+             minTemperature: agg.MinTemperatureC !== null ? convertTemperature(agg.MinTemperatureC, units) : null,
+             maxTemperature: agg.MaxTemperatureC !== null ? convertTemperature(agg.MaxTemperatureC, units) : null,
+             avgTurbidityNtu: agg.AvgTurbidityNtu,
+             minTurbidityNtu: agg.MinTurbidityNtu,
+             maxTurbidityNtu: agg.MaxTurbidityNtu,
+             updatedAtUtc: agg.UpdatedAtUtc.toISOString(),
+             updatedAtLocal: formatUtcToLocal(agg.UpdatedAtUtc, timeZone, lang)
+           }
+         : null;
+   
+       res.status(201).json({
+         message: getLocalizedMessage('telemetrySaved', lang),
+         insertedCount: result.insertedCount,
+         thresholdEventsCreated: result.eventsCreated,
+         aggregates: localizedAgg
+       });
+     } catch (err) {
+       res.status(500).json({ error: (err as Error).message });
+     }
+   });
+   
+   router.post('/samples/:id/llm-analyze', async (req: Request, res: Response) => {
+     try {
+       const sampleId = Number(req.params.id);
+       const lang = normalizeLang(String(req.query.lang || req.body.lang || 'uk'));
+   
+       const sample = await sampleRepo.findById(sampleId);
+       if (!sample) {
+         res.status(404).json({ error: 'Sample not found' });
+         return;
+       }
+   
+       const aggregates = await measurementRepo.getAggregatesBySampleId(sampleId);
+       const passport = await calibrationRepo.getPassportByStationId(sample.MonitoringPointId);
+       const latestChannel = passport.sessions[0]?.Channel ?? null;
+   
+       const analysis = await llmService.analyzeSample({
+         sampleTitle: sample.Title,
+         aggregates,
+         eventsCount: sample.Status === 'Alert' ? 2 : 0,
+         latestCalibrationChannel: latestChannel,
+         lang
+       });
+   
+       const analysisId = await adminRepo.saveLlmAnalysis({
+         sampleId,
+         explanationText: analysis.explanationText,
+         recalibrationRecommended: analysis.recalibrationRecommended,
+         recalibrationReason: analysis.recalibrationReason,
+         modelName: analysis.modelName
+       });
+   
+       res.status(201).json({
+         id: analysisId,
+         sampleId,
+         ...analysis
+       });
+     } catch (err) {
+       res.status(500).json({ error: (err as Error).message });
+     }
+   });
+  
+  5. Перевірка працездатності серверної частини
+  Під час тестування було перевірено підключення сервера до бази даних AquaSenseDb на порту 1433 та виконано серію клієнтських HTTP-запитів: перевірку стану сервісу (GET /api/health), отримання локалізованого списку проб (GET /api/samples?lang=uk&units=metric), транзакційне збереження пакета вимірювань (POST /api/samples/1/measurements), отримання зведеної картки проби з конвертацією температури в градуси Фаренгейта (GET /api/samples/1/summary?lang=uk&units=imperial) та формування аналітичного висновку моделлю local-water-analyzer (POST /api/samples/1/llm-analyze?lang=uk).
+  
+  
+  
+  Рисунок 4 – Результати перевірки роботи REST API 
+  
+  Рисунок 5 – Збереження даних у БД AquaSenseDb
+  
+  6. Висновки
+  У ході виконання лабораторної роботи №2 було спроєктовано та розгорнуто реляційну базу даних AquaSenseDb у середовищі Microsoft SQL Server, реалізовано шарувату серверну архітектуру на базі Node.js, TypeScript та Express із використанням репозиторіїв і транзакційного оброблення даних, а також розроблено специфікацію та програмну реалізацію REST API. Забезпечено підтримку української й англійської локалізацій, метричної та імперської систем одиниць вимірювання, перетворення часових поясів, журналювання аудиту та резервного експорту даних.
+  

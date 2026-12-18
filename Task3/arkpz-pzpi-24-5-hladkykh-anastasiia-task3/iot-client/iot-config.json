@@ -1,0 +1,25 @@
+{
+  "deviceId": "AQUA-IOT-01",
+  "apiBaseUrl": "http://localhost:3000/api",
+  "sampleId": 1,
+  "stationId": 1,
+  "calibrationId": null,
+  "pollIntervalMs": 1000,
+  "batchSize": 3,
+  "windowSize": 3,
+  "calibration": {
+    "tempOffsetC": -0.5,
+    "turbiditySlope": 1,
+    "turbidityIntercept": 0
+  },
+  "thresholds": {
+    "minTempC": 5,
+    "maxTempC": 30,
+    "maxTurbidityNtu": 25
+  },
+  "localization": {
+    "lang": "uk",
+    "units": "metric",
+    "timeZone": "Europe/Kyiv"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "aquasense-node-backend",
+  "version": "1.0.0",
+  "description": "AquaSense Node Web API and MS SQL Server data access layer",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsc && node dist/server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mssql": "^11.0.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/mssql": "^12.3.2",
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.2"
+  }
+}

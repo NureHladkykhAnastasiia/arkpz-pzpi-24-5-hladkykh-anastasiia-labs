@@ -1,0 +1,128 @@
+﻿МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ 
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ  
+УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ 
+
+
+
+Кафедра "Програмна інженерія" 
+
+
+
+Звіт до лабораторної роботи №4
+з дисципліни «Аналіз та рефакторинг коду»
+на тему «Розробка IoT клієнта (бізнес-логіки та функцій налаштування)» 
+
+
+
+
+
+
+
+Виконала                                                                                        Перевірив 
+Здобувач освіти першого 	                                                            асист. каф. ПІ 
+(бакалаврського) рівня вищої освіти 	                                         Дашенков Д.С.
+гр. ПЗПІ 24-5  
+Гладких Анастасія Русланівна
+
+
+
+
+
+Харків 2026
+  Посилання на відеозапис демонстрації на YouTube: https://youtu.be/M-RLBSZLwK0
+  Репозиторій (гілка main): https://github.com/NureHladkykhAnastasiia/arkpz-pzpi-24-5-hladkykh-anastasiia-labs
+  
+  Мета роботи
+  Набуття практичних навичок проєктування та розробки програмного забезпечення IoT-клієнта для вбудованих систем у складі програмної системи AquaSense Node, реалізації математичної обробки показників датчиків, локального контролю порогів, буферизації даних і функцій налаштування пристрою з подальшою інтеграцією та перевіркою взаємодії із серверною частиною.
+  
+  1. Текстовий опис інженерних рішень
+  1.1. Будова програмної системи та архітектурні рішення
+  У межах лабораторної роботи №4 розроблено програмне забезпечення IoT-клієнта для системи моніторингу якості води AquaSense Node. Клієнт реалізовано як автономний модуль вбудованого/периферійного вузла на платформі Node.js (iot-client/iot-client.js) із файлом конфігурації iot-client/iot-config.json та обміном даними із серверною частиною за протоколом HTTP/JSON через кінцеву точку POST /api/samples/:id/measurements.
+  
+  Архітектура IoT-клієнта поділена на логічно відокремлені функції: завантаження й валідація конфігурації з підтримкою перевизначення параметрів через аргументи командного рядка та збереження на диск; зчитування й калібрування вимірювань температури (°C) та каламутності (NTU); математична фільтрація та локальний пороговий контроль; буферизація пакетів із повторною спробою передачі при збоях мережі
+  
+  
+  
+Модуль / ФункціяІнженерне рішення та призначенняНалаштування пристроюКонфігурація зберігається у iot-config.json, підтримує параметри з'єднання, ідентифікатори проби та станції, інтервал опитування, розмір пакета, вікно згладжування, коефіцієнти калібрування, локальні пороги та параметри локалізації (lang, units, timeZone). Прапор --save зберігає зміни у файл конфігурації.Калібровочна корекціяДо вимірювань застосовується зміщення температури та лінійне перетворення каламутності із заданими коефіцієнтами нахилу і зсуву з обмеженням знизу нульовим значенням для уникнення фізично некоректної від'ємної каламутності.Математична обробка та порогиДля накопиченого ряду значень обчислюється просте ковзне середнє (SMA) по заданому вікну спостережень, а кожне відкаліброване вимірювання перевіряється на вихід за межі локальних граничних значень.Буферизація та обмінВимірювання накопичуються в буфері до досягнення batchSize. Після успішного HTTP-відповідного статусу буфер очищується; у разі помилки мережі або сервера пакет залишається у буфері для наступної спроби відправки.  
+  2. Графічні ілюстрації (рисунки)
+  У цьому розділі наведено місця для вставки підготовлених графічних схем, що описують сценарії використання та алгоритмічний цикл роботи IoT-клієнта системи AquaSense Node.
+  
+  Рисунок 1 – UML діаграма прецедентів ІоТ клієнта
+  
+  Рисунок 2 – UML діаграма діяльності ІоТ клієнта
+  
+  3. Фрагменти програмного коду
+  3.1. Бізнес-логіка IoT клієнта (математична обробка пов'язаних із предметною областю даних)
+  Наведений фрагмент реалізує калібровочну корекцію показників датчиків температури та каламутності, обчислення ковзного середнього по вікну значень та перевірку локальних порогових обмежень перед формуванням пакета телеметрії.
+   function calibrateReading(raw, cal) {
+     const tempOffset = Number(cal.tempOffsetC ?? 0);
+     const slope = Number(cal.turbiditySlope ?? 1);
+     const intercept = Number(cal.turbidityIntercept ?? 0);
+   
+     const temperatureC = Number((raw.temperatureC + tempOffset).toFixed(2));
+     const turbidityNtu = Number(Math.max(0, raw.turbidityNtu * slope + intercept).toFixed(2));
+   
+     return {
+       ...raw,
+       temperatureC,
+       turbidityNtu
+     };
+   }
+   
+   function smoothWindow(values, windowSize) {
+     const win = Math.max(1, Math.min(windowSize, values.length || 1));
+     const slice = values.slice(-win);
+     const sum = slice.reduce((a, b) => a + b, 0);
+     return Number((sum / slice.length).toFixed(2));
+   }
+   
+   function checkLocalThresholds(reading, thresholds) {
+     const alerts = [];
+     if (thresholds.minTempC !== null && thresholds.minTempC !== undefined && reading.temperatureC < thresholds.minTempC) {
+       alerts.push(`Temp ${reading.temperatureC}°C < min ${thresholds.minTempC}°C`);
+     }
+     if (thresholds.maxTempC !== null && thresholds.maxTempC !== undefined && reading.temperatureC > thresholds.maxTempC) {
+       alerts.push(`Temp ${reading.temperatureC}°C > max ${thresholds.maxTempC}°C`);
+     }
+     if (
+       thresholds.maxTurbidityNtu !== null &&
+       thresholds.maxTurbidityNtu !== undefined &&
+       reading.turbidityNtu > thresholds.maxTurbidityNtu
+     ) {
+       alerts.push(`Turbidity ${reading.turbidityNtu} NTU > max ${thresholds.maxTurbidityNtu} NTU`);
+     }
+     return alerts;
+   }
+  
+  3.2. Налаштування IoT клієнта
+  Наведений фрагмент забезпечує зчитування конфігурації з JSON-файлу, застосування аргументів командного рядка та збереження оновлених параметрів роботи клієнта.
+   function loadConfig() {
+     const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
+     return JSON.parse(raw);
+   }
+   
+   function saveConfig(cfg) {
+     fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf8');
+   }
+   
+   function applyArgsToConfig(cfg, args) {
+     if (args['api-url']) cfg.apiBaseUrl = String(args['api-url']);
+     if (args['sample']) cfg.sampleId = Number(args['sample']);
+     if (args['station']) cfg.stationId = Number(args['station']);
+     if (args['calibration-id']) cfg.calibrationId = Number(args['calibration-id']);
+     if (args['interval']) cfg.pollIntervalMs = Math.max(500, Number(args['interval']));
+     if (args['batch']) cfg.batchSize = Math.max(1, Number(args['batch']));
+     if (args['window']) cfg.windowSize = Math.max(1, Number(args['window']));
+     if (args['temp-offset'] !== undefined) cfg.calibration.tempOffsetC = Number(args['temp-offset']);
+     if (args['turb-slope'] !== undefined) cfg.calibration.turbiditySlope = Number(args['turb-slope']);
+     if (args['turb-intercept'] !== undefined) cfg.calibration.turbidityIntercept = Number(args['turb-intercept']);
+     if (args['max-temp'] !== undefined) cfg.thresholds.maxTempC = Number(args['max-temp']);
+     if (args['max-turb'] !== undefined) cfg.thresholds.maxTurbidityNtu = Number(args['max-turb']);
+     if (args['lang']) cfg.localization.lang = String(args['lang']);
+     if (args['units']) cfg.localization.units = String(args['units']);
+     return cfg;
+   }
+  
+  4. Висновки
+  У ході виконання лабораторної роботи №4 розроблено та перевірено клієнтське програмне забезпечення IoT-вузла системи AquaSense Node. Реалізовано функції конфігурації через файл і параметри командного рядка, калібровочну корекцію вимірювань, обчислення ковзного середнього, локальний контроль порогових значень, буферизацію пакетів при недоступності мережі та передачу телеметрії на серверний REST API.
+  
